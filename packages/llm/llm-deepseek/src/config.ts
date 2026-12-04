@@ -13,7 +13,7 @@ import { DEFAULT_MODELS } from './models.ts'
 import { MAX_IMAGE_BYTES, MAX_FILE_UPLOAD_CONCURRENCY, MAX_FILE_UPLOAD_RETRIES, DEFAULT_FILE_UPLOAD_RETRY_DELAY_MS, DEFAULT_STREAM_IDLE_TIMEOUT_MS, DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, DEFAULT_MAX_INLINE_REQUEST_IMAGE_BYTES, DEFAULT_IMAGE_OFFLOAD_BYTE_QUANTUM, DEFAULT_INLINE_IMAGE_OFFLOAD_BYTE_QUANTUM, DEFAULT_IMAGE_OFFLOAD_COUNT_QUANTUM, DEFAULT_FILE_EXPIRY_SECONDS, DEFAULT_FILE_REFRESH_MARGIN_SECONDS, DEFAULT_FILE_QUOTA_CLEANUP_BATCH, DEFAULT_FILES_API_TIMEOUT_MS } from './defaults.ts'
 import { DEFAULT_MAX_IMAGES_PER_REQUEST, DEFAULT_MAX_REQUEST_FILES_BYTES, DEFAULT_REQUEST_IMAGE_TARGET_BYTES } from './request-pricing.ts'
 
-const MODEL_MODALITIES = ['text', 'image'] as const satisfies readonly ModelModality[]
+const MODEL_MODALITIES = ['text', 'image', 'audio', 'video'] as const satisfies readonly ModelModality[]
 
 /** Shared Messages request configuration, without provider credential selection. */
 export interface Config {
@@ -169,7 +169,7 @@ function resolveModels(models: readonly DeepSeekCatalogModel[] | undefined): Dee
     }
     if (inputModalities.some(modality => !MODEL_MODALITIES.includes(modality))) {
       throw new Error(
-        `llm-deepseek: catalog model "${model.id}" inputModalities must contain only "text" and "image"`,
+        `llm-deepseek: catalog model "${model.id}" inputModalities must contain only "text", "image", "audio", and "video"`,
       )
     }
     if (new Set(inputModalities).size !== inputModalities.length) {

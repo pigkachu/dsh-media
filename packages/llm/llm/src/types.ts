@@ -108,6 +108,37 @@ export interface FileBlock {
   attachment: FileAttachmentRef
 }
 
+/**
+ * An inline audio reference, valid in user or tool-result content. Bytes travel
+ * base64-encoded in the session log so every model request stays reconstructable
+ * from the durable transcript; routes that cannot take audio reject the block
+ * during request assembly.
+ */
+export interface AudioBlock {
+  type: 'audio'
+  /** Base64-encoded audio payload carried with the request. */
+  data: string
+  /** Wire media type; OpenAI-compatible inputs accept `audio/wav` and `audio/mpeg`. */
+  mediaType: string
+  /** Duration in seconds, for token accounting and truncation diagnostics. */
+  durationSeconds?: number
+}
+
+/**
+ * An inline video reference, valid in user or tool-result content. OpenAI-compatible
+ * gateways consume video as a `video_url` data URI; the block keeps the bytes in the
+ * transcript for the same reconstruction guarantee as {@link AudioBlock}.
+ */
+export interface VideoBlock {
+  type: 'video'
+  /** Base64-encoded video payload carried with the request. */
+  data: string
+  /** Wire media type, for example `video/mp4`. */
+  mediaType: string
+  /** Duration in seconds, for token accounting and truncation diagnostics. */
+  durationSeconds?: number
+}
+
 /** A tool invocation requested by the model. */
 export interface ToolCallBlock {
   type: 'tool-call'
@@ -145,6 +176,8 @@ export interface ContentBlockMap {
   'text': TextBlock
   'reasoning': ReasoningBlock
   'image': ImageBlock
+  'audio': AudioBlock
+  'video': VideoBlock
   'file': FileBlock
   'tool-call': ToolCallBlock
   'tool-addition': ToolAdditionBlock
@@ -238,6 +271,8 @@ export interface LlmProviderInfo {
 export interface ModelModalityMap {
   text: 'text'
   image: 'image'
+  audio: 'audio'
+  video: 'video'
 }
 
 /** Any declared provider model modality. */

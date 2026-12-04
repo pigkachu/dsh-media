@@ -2046,8 +2046,8 @@ describe('plugin registration and config', () => {
     [[{ id: 'm', inputModalities: ['text', 'text'] }], /inputModalities must not contain duplicates/],
     [[{
       id: 'm',
-      inputModalities: ['audio'],
-    }], /expected "text" \| "image"/],
+      inputModalities: ['spatial'],
+    }], /expected "text" \| "image" \| "audio" \| "video"/],
     [[{ id: 'm' }, { id: 'm' }], /duplicate catalog model/],
   ]
 
@@ -2065,8 +2065,8 @@ describe('plugin registration and config', () => {
     [[{ id: 'm', inputModalities: [] }], /inputModalities must not be empty/],
     [[{
       id: 'm',
-      inputModalities: ['audio'],
-    }], /inputModalities must contain only "text" and "image"/],
+      inputModalities: ['spatial'],
+    }], /inputModalities must contain only "text", "image", "audio", and "video"/],
   ]
 
   it.each(invalidProgrammaticModalities)('rejects programmatic modality config that bypasses the schema', (models, message) => {

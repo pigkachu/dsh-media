@@ -3,7 +3,7 @@ import { APP_IDENTITY, attributionHeaders, LlmError } from '@deepseek-ai/dsh-llm
 import type { LlmModelBadge, LlmModelBadgeTone, ModelModality } from '@deepseek-ai/dsh-llm'
 import { timeoutOf } from '@deepseek-ai/dsh-timeout'
 
-const LISTED_MODALITIES = ['text', 'image'] as const satisfies readonly ModelModality[]
+const LISTED_MODALITIES = ['text', 'image', 'audio', 'video'] as const satisfies readonly ModelModality[]
 const BADGE_TONES = ['neutral', 'info', 'success', 'warning'] as const satisfies readonly LlmModelBadgeTone[]
 const LANGUAGE_ID = /^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$/u
 const UNREADABLE_BADGE_CHARACTER = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u
