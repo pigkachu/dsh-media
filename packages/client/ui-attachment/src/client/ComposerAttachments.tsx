@@ -66,6 +66,18 @@ export function ComposerAttachments({
             labels={attachmentRailLabels(t)}
             renderItem={(item) => {
               const attachment = item.attachment
+              // An audio draft has no upload to watch: its bytes leave with the prompt.
+              if (attachment.kind === 'audio') {
+                return (
+                  <FileCard
+                    name={attachment.file.name || t('file.label')}
+                    bytes={attachment.file.size}
+                    state="ready"
+                    labels={fileCardLabels(t, attachment.file.name)}
+                    onRemove={() => { onRemoveAttachment(attachment.id) }}
+                  />
+                )
+              }
               if (attachment.kind === 'file') {
                 const upload = uploads[attachment.id]
                 return (

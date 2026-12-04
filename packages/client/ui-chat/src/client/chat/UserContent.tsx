@@ -1,7 +1,9 @@
 /** Reusable user contents inside a caller-owned message row. */
 import { Fragment } from 'react'
+import type { ReactNode } from 'react'
 import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots'
 import { fileExtension, FileTypeIcon, fileSizeText, JsonBlock, UserMessageBubble } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { UserContentAttachment } from '../contract/slots.ts'
 import css from './MessageItem.module.css'
 
 const EMPTY_LABELS: readonly string[] = []
@@ -18,6 +20,35 @@ FactoryComponentPropsOf<'conversation.chat.user.content'>) {
   const compactImages = attachments.length > 1
   const truncated = (total: number): string => t('json.truncated', { total })
   const showBubble = text !== '' || extraBlocks.length > 0
+  /** One attachment card; audio clips carry inline bytes instead of a durable file reference. */
+  const card = (attachment: Extract<UserContentAttachment, { type: 'audio' } | { type: 'file' }>, index: number): ReactNode => {
+    if (attachment.type === 'audio') {
+      const label = attachment.audio.name ?? t('message.audioAttachment')
+      return (
+        <span key={`audio:${index}`} className={css.fileCard} title={label} data-message-audio>
+          <FileTypeIcon path={attachment.audio.name ?? 'clip.wav'} className={css.fileIcon} />
+          <span className={css.fileContent}>
+            <span className={css.fileName}>{label}</span>
+            {attachment.audio.bytes !== undefined && (
+              <span className={css.fileMeta}>{fileSizeText(attachment.audio.bytes)}</span>
+            )}
+          </span>
+        </span>
+      )
+    }
+    return (
+      <span key={`file:${index}`} className={css.fileCard} title={attachment.file.name}>
+        <FileTypeIcon path={attachment.file.name} className={css.fileIcon} />
+        <span className={css.fileContent}>
+          <span className={css.fileName}>{attachment.file.name}</span>
+          <span className={css.fileMeta}>
+            {[fileExtension(attachment.file.name).toUpperCase().slice(0, 8), fileSizeText(attachment.file.bytes)]
+              .filter(Boolean).join(' ')}
+          </span>
+        </span>
+      </span>
+    )
+  }
   return (
     <div className={css.userStack}>
       {attachments.length > 0 && (
@@ -30,18 +61,7 @@ FactoryComponentPropsOf<'conversation.chat.user.content'>) {
                 })}
               </Fragment>
             )
-            : (
-              <span key={`file:${index}`} className={css.fileCard} title={attachment.file.name}>
-                <FileTypeIcon path={attachment.file.name} className={css.fileIcon} />
-                <span className={css.fileContent}>
-                  <span className={css.fileName}>{attachment.file.name}</span>
-                  <span className={css.fileMeta}>
-                    {[fileExtension(attachment.file.name).toUpperCase().slice(0, 8), fileSizeText(attachment.file.bytes)]
-                      .filter(Boolean).join(' ')}
-                  </span>
-                </span>
-              </span>
-            ))}
+            : card(attachment, index))}
         </div>
       )}
       {showBubble && <UserMessageBubble data-message-bubble="" data-text-interaction-source="">

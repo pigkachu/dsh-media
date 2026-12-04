@@ -166,6 +166,19 @@ describe('user Content Factory', () => {
     expect(b.loadImage).not.toHaveBeenCalled()
   })
 
+  it('shows an inline audio clip as a card named after its file or its media kind', async () => {
+    const b = await bench()
+    const named: UserContentAttachment = { type: 'audio', audio: { mediaType: 'audio/wav', name: 'tone.wav', bytes: 23 } }
+    const anonymous: UserContentAttachment = { type: 'audio', audio: { mediaType: 'audio/mpeg' } }
+    const view = b.render(b.factory({
+      content: { ...empty, attachments: [named, anonymous] }, facts: {}, loadImage: b.loadImage,
+    }))
+    const cards = view.container.querySelectorAll('[data-message-attachments] > span')
+    expect([...cards].map(card => card.textContent)).toEqual(['tone.wav23B', 'Audio'])
+    expect(view.getByTitle('tone.wav')).toBeTruthy()
+    expect(view.container.querySelector('[data-message-audio]')).toBeTruthy()
+  })
+
   it.each([
     { label: 'one durable image', attachments: [durable], compact: false },
     { label: 'one preview', attachments: [preview], compact: false },

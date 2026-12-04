@@ -337,13 +337,23 @@ export function QueueDock({ useSession, useProjection, updateQueue, notify, load
                           alt={t('queue.image')}
                         />
                       )
-                      : (
-                        <QueueFile
-                          key={`${attachment.value.attachmentId}:${attachment.value.name}:${index}`}
-                          attachment={attachment.value}
-                          label={t('queue.file', { name: attachment.value.name })}
-                        />
-                      ))}
+                      : attachment.type === 'audio'
+                        ? (
+                          <span
+                            key={`audio:${index}`}
+                            className={css.file}
+                            title={attachment.value.name ?? t('queue.audio')}
+                          >
+                            <span className={css.fileName}>{attachment.value.name ?? t('queue.audio')}</span>
+                          </span>
+                        )
+                        : (
+                          <QueueFile
+                            key={`${attachment.value.attachmentId}:${attachment.value.name}:${index}`}
+                            attachment={attachment.value}
+                            label={t('queue.file', { name: attachment.value.name })}
+                          />
+                        ))}
                   </span>
                 )}
                 <span className={css.preview}>{renderFactorySlot('conversation.user.text', {

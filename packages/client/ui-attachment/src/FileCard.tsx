@@ -28,7 +28,8 @@ export function FileCard({
   progress?: number
   labels: FileCardLabels
   onRemove: () => void
-  onRetry: () => void
+  /** Retry control; present only for a draft whose bytes travel after an upload settles. */
+  onRetry?: () => void
 }) {
   const extension = fileExtension(name).toUpperCase().slice(0, 8)
   const meta = state === 'uploading'

@@ -248,10 +248,21 @@ export interface ChatNodeOwnerProps {
   turnProcess?: TurnProcessOwnerProps | undefined
 }
 
+/** One inline audio clip carried by a user message. */
+export interface UserAudioSource {
+  /** Wire media type the clip was captured as, for example `audio/wav`. */
+  readonly mediaType: string
+  /** File name, when the clip still has one. */
+  readonly name?: string
+  /** Encoded size of the clip in bytes, when it is known. */
+  readonly bytes?: number
+}
+
 /** One attachment in the original user-message display order. */
 export type UserContentAttachment =
   | { readonly type: 'image'; readonly image: MessageImageSource }
   | { readonly type: 'file'; readonly file: FileAttachmentRef }
+  | { readonly type: 'audio'; readonly audio: UserAudioSource }
 
 /** Prepared user contents without row identity, admission state, time, or actions. */
 export interface UserContentData {

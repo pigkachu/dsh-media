@@ -16,7 +16,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { ComposerBlockRegistry } from '../src/client/input/blocks.ts'
 import { InputHub } from '../src/client/input/hub.ts'
 import { reportMessageSubmission } from '../src/client/input/submission-analytics.ts'
-import { ConversationController } from '../src/client/service.ts'
+import { AudioAttachmentTooLargeError, ConversationController, isAudioMediaType } from '../src/client/service.ts'
 import { zh } from '../src/client/locales.ts'
 
 const IMAGE_REF = {
@@ -686,6 +686,95 @@ describe('sendSession submission echo', () => {
       await expect(sending).resolves.toEqual({ kind: 'success' })
       expect(b.root.resolveDraftAttachments([attachment!.id])).toEqual([])
       expect(b.revoked).toHaveBeenCalledWith('blob:echo-1')
+    } finally {
+      b.restore()
+    }
+    await b.runtime.dispose()
+  })
+
+  it('refuses an oversized audio clip before any draft enters the rail', async () => {
+    const b = await bench()
+    const clip = new File([Uint8Array.of(1)], 'long.wav', { type: 'audio/wav' })
+    Object.defineProperty(clip, 'size', { value: 9 * 1024 * 1024 })
+    const session = b.runtime.sessions.binding('s1')!.session
+    let refused: unknown
+    try {
+      // The generic file would start its upload the moment the batch registered.
+      b.root.createDrafts(session.sessionId, [
+        new File([Uint8Array.of(2)], 'notes.txt', { type: 'text/plain' }),
+        clip,
+      ], UPLOAD_IMAGES)
+    } catch (error: unknown) {
+      refused = error
+    }
+    expect(refused).toBeInstanceOf(AudioAttachmentTooLargeError)
+    expect((refused as AudioAttachmentTooLargeError).limit).toBe(8 * 1024 * 1024)
+    expect((refused as AudioAttachmentTooLargeError).bytes).toBe(9 * 1024 * 1024)
+    // Nothing registered: no upload state exists for any member of the refused batch.
+    expect(b.root.fileUploads.getSnapshot()).toEqual({})
+    await b.runtime.dispose()
+  })
+
+  it('sends an audio draft with the prompt and never uploads it', async () => {
+    expect(isAudioMediaType('audio/wav')).toBe(true)
+    expect(isAudioMediaType('audio/mpeg')).toBe(true)
+    expect(isAudioMediaType('video/mp4')).toBe(false)
+    const b = await echoBench()
+    const upload = vi.fn()
+    try {
+      const session = b.runtime.sessions.binding('s1')!.session
+      Object.assign(session as unknown as Record<string, unknown>, { uploadFile: upload, uploadImage: upload })
+      const [attachment] = b.root.createDrafts(session.sessionId, [
+        new File([Uint8Array.of(1, 2, 3)], 'tone.wav', { type: 'audio/wav' }),
+      ], UPLOAD_IMAGES)
+      expect(attachment?.kind).toBe('audio')
+      // No upload runs, so no upload state exists for the draft.
+      expect(b.root.fileUploads.getSnapshot()[attachment!.id]).toBeUndefined()
+      expect(upload).not.toHaveBeenCalled()
+      // A command cannot carry audio: the wire has no field for it.
+      await expect(b.root.serializeDraftAttachments([attachment!.id]))
+        .rejects.toThrow('a command cannot carry an audio prompt part')
+      const sending = b.root.sendSession(session, '这是什么', [attachment!.id], 'queue')
+      const echo = await b.begun
+      // The echo shows the clip from the browser-owned file; admission creates no attachment reference.
+      expect(echo?.attachments).toEqual([{
+        type: 'audio',
+        value: { mediaType: 'audio/wav', bytes: 3, name: 'tone.wav' },
+      }])
+      await vi.waitFor(() => { expect(b.prompt).toHaveBeenCalledOnce() })
+      expect(b.prompt.mock.calls[0]?.[0]).toEqual([
+        { type: 'audio', mediaType: 'audio/wav', data: 'AQID', name: 'tone.wav' },
+        { type: 'text', text: '这是什么' },
+      ])
+      expect(upload).not.toHaveBeenCalled()
+      b.retire.onRetire?.({ reason: 'observed', attachments: [] })
+      await expect(sending).resolves.toEqual({ kind: 'success' })
+      expect(b.root.resolveDraftAttachments([attachment!.id])).toEqual([])
+    } finally {
+      b.restore()
+    }
+    await b.runtime.dispose()
+  })
+
+  it('keeps the admitted-reference cursor aligned past an audio draft in the same batch', async () => {
+    const b = await echoBench()
+    try {
+      const session = b.runtime.sessions.binding('s1')!.session
+      const drafts = b.root.createDrafts(session.sessionId, [
+        new File([Uint8Array.of(9)], 'tone.wav', { type: 'audio/wav' }),
+        new File([Uint8Array.of(1, 2, 3)], 'a.png', { type: 'image/png' }),
+      ], INLINE_IMAGES)
+      expect(drafts.map(draft => draft.kind)).toEqual(['audio', 'image'])
+      const sending = b.root.sendSession(session, 'both', drafts.map(draft => draft.id), 'queue')
+      await b.begun
+      await vi.waitFor(() => { expect(b.prompt).toHaveBeenCalledOnce() })
+      expect((b.prompt.mock.calls[0]?.[0] as readonly { type: string }[]).map(part => part.type))
+        .toEqual(['audio', 'image', 'text'])
+      // The Host admits only the image, so the observed retirement carries one reference.
+      b.retire.onRetire?.({ reason: 'observed', attachments: [IMAGE_REF] })
+      await expect(sending).resolves.toEqual({ kind: 'success' })
+      expect(b.root.resolveDraftAttachments(drafts.map(draft => draft.id))).toEqual([])
+      expect(b.revoked).toHaveBeenCalledTimes(1)
     } finally {
       b.restore()
     }

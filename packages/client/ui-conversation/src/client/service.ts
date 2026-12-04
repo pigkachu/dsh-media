@@ -17,12 +17,13 @@ import type {
   ISessions, PendingSubmissionRetirement, SessionFace,
 } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-file-upload/client'
+import type { PendingSubmissionAttachment } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { FileAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ObservableSnapshot, SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type {
-  ComposerAttachment, ComposerFileAttachment, ComposerImageAttachment, DraftFileUpload,
+  ComposerAttachment, ComposerAudioAttachment, ComposerFileAttachment, ComposerImageAttachment, DraftFileUpload,
 } from './contract/slots.ts'
 import type { QueueAction } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { MessageId } from '@deepseek-ai/dsh-llm/types'
@@ -121,8 +122,8 @@ function nextPaint(): Promise<void> {
   })
 }
 
-/** Native canonical base64 of one browser image (FileReader data-URL encode; no main-thread byte loop). */
-function base64ImageOf(file: File): Promise<string> {
+/** Native canonical base64 of one browser file (FileReader data-URL encode; no main-thread byte loop). */
+function base64Of(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => {
@@ -146,6 +147,49 @@ export class UnsupportedImageMediaTypeError extends Error {
     super(`unsupported image media type: ${mediaType || '(empty)'}`)
     this.name = 'UnsupportedImageMediaTypeError'
     this.mediaType = mediaType
+  }
+}
+
+/**
+ * Browser-declared audio MIME types the prompt wire accepts. The adapter maps a
+ * wire type onto each route's own `format` vocabulary, so this set is the widest
+ * one any verified route reads; a route that cannot carry the subtype rejects
+ * the block during request assembly.
+ */
+const AUDIO_MEDIA_TYPES: ReadonlySet<string> = new Set([
+  'audio/wav', 'audio/x-wav', 'audio/wave', 'audio/mpeg', 'audio/mp3', 'audio/mp4', 'audio/x-m4a',
+  'audio/flac', 'audio/x-flac', 'audio/ogg',
+])
+
+/**
+ * Client-side ceiling on one audio clip. The bytes ride the prompt in a single
+ * base64 block, so the limit keeps one message's request body bounded; the Host
+ * enforces no audio limit of its own.
+ */
+const MAX_AUDIO_ATTACHMENT_BYTES = 8 * 1024 * 1024
+
+/**
+ * Whether a browser-declared MIME selects the inline-audio draft path.
+ * @param value - the browser's declared MIME type.
+ * @returns whether the file is an accepted audio clip.
+ */
+export function isAudioMediaType(value: string): boolean {
+  return AUDIO_MEDIA_TYPES.has(value)
+}
+
+/** Audio draft the browser refused before it entered the rail, localized by the UI boundary. */
+export class AudioAttachmentTooLargeError extends Error {
+  /** Bytes the browser reported for the refused clip. */
+  readonly bytes: number
+  /** Loudest clip the prompt wire carries. */
+  readonly limit: number
+
+  /** @param bytes - bytes the browser reported for the refused clip. */
+  constructor(bytes: number) {
+    super(`audio attachment is ${String(bytes)} bytes; the limit is ${String(MAX_AUDIO_ATTACHMENT_BYTES)}`)
+    this.name = 'AudioAttachmentTooLargeError'
+    this.bytes = bytes
+    this.limit = MAX_AUDIO_ATTACHMENT_BYTES
   }
 }
 
@@ -262,20 +306,43 @@ export class ConversationController extends Service implements IConversation {
     // An image draft without an upload, such as a subagent continuation's, sends its bytes inline.
     const imageReceipts = new Map(attachments.flatMap(attachment => attachment.kind === 'image'
       && uploads[attachment.id] !== undefined ? [[attachment.id, uploadFor(attachment).receiptId] as const] : []))
-    const pendingAttachments = attachments.map(attachment => attachment.kind === 'image'
-      ? {
-        type: 'image' as const,
-        value: {
-          previewUrl: attachment.previewUrl,
-          ...(attachment.file.name === '' ? {} : { name: attachment.file.name }),
-          ...(attachment.width === undefined ? {} : { width: attachment.width }),
-          ...(attachment.height === undefined ? {} : { height: attachment.height }),
-        },
+    // Audio and inline-sent images reach the Host as bytes; the echo shows the
+    // audio clip from the browser-owned file because nothing durable exists yet.
+    const pendingAttachments = attachments.flatMap((attachment): PendingSubmissionAttachment[] => {
+      if (attachment.kind === 'audio') {
+        return [{
+          type: 'audio',
+          value: {
+            mediaType: attachment.file.type,
+            bytes: attachment.file.size,
+            ...(attachment.file.name === '' ? {} : { name: attachment.file.name }),
+          },
+        }]
       }
-      : { type: 'file' as const, value: storedFileOf(attachment) })
+      if (attachment.kind === 'image') {
+        return [{
+          type: 'image',
+          value: {
+            previewUrl: attachment.previewUrl,
+            ...(attachment.file.name === '' ? {} : { name: attachment.file.name }),
+            ...(attachment.width === undefined ? {} : { width: attachment.width }),
+            ...(attachment.height === undefined ? {} : { height: attachment.height }),
+          },
+        }]
+      }
+      return [{ type: 'file', value: storedFileOf(attachment) }]
+    })
     const serializeAttachments = (): Promise<Parameters<SessionFace['prompt']>[0]> => Promise.all(
       attachments.map(async (attachment) => {
         if (attachment.kind === 'file') return { type: 'file' as const, receiptId: uploadFor(attachment).receiptId }
+        if (attachment.kind === 'audio') {
+          return {
+            type: 'audio' as const,
+            mediaType: attachment.file.type,
+            data: await base64Of(attachment.file),
+            ...(attachment.file.name === '' ? {} : { name: attachment.file.name }),
+          }
+        }
         const receiptId = imageReceipts.get(attachment.id)
         return receiptId === undefined
           ? { type: 'image' as const, ...await this.encodeImage(attachment.file) }
@@ -321,24 +388,41 @@ export class ConversationController extends Service implements IConversation {
 
   /**
    * Create runtime-only draft attachments. Files whose browser MIME is an
-   * accepted image type become image drafts with an object URL preview; every
-   * other file becomes a file draft. A file draft's background upload starts
-   * immediately, and so does an image draft's when `uploadImages` is set; the
-   * upload remains owned by this service across Session navigation until
-   * completion or explicit removal. An image draft without an upload sends its
-   * bytes with the prompt.
+   * accepted image type become image drafts with an object URL preview; an
+   * accepted audio type becomes an audio draft that uploads nothing and sends
+   * its bytes with the prompt; every other file becomes a file draft. A file
+   * draft's background upload starts immediately, and so does an image draft's
+   * when `uploadImages` is set; the upload remains owned by this service across
+   * Session navigation until completion or explicit removal. An image draft
+   * without an upload sends its bytes with the prompt.
    * @param sessionId - target Agent-scope identity.
    * @param files - browser files to register.
    * @param uploadImages - whether the Session accepts image uploads; a subagent continuation does not.
    * @returns ordered draft descriptors.
+   * @throws AudioAttachmentTooLargeError before registering anything, so a batch with one oversized clip leaves the draft untouched.
    */
   createDrafts(sessionId: SessionId, files: readonly File[], uploadImages: boolean): readonly ComposerAttachment[] {
+    // Refusal precedes registration: a half-added batch would need cleanup by every caller.
+    for (const file of files) {
+      if (isAudioMediaType(file.type) && file.size > MAX_AUDIO_ATTACHMENT_BYTES) {
+        throw new AudioAttachmentTooLargeError(file.size)
+      }
+    }
     return files.map((file) => {
       if (isImageMediaType(file.type)) {
         const attachment = browserDraftAttachment(file)
         this.draftAttachments.set(attachment.id, attachment)
         probeDimensions(attachment)
         if (uploadImages) this.beginFileUpload(sessionId, attachment)
+        return attachment
+      }
+      if (isAudioMediaType(file.type)) {
+        const attachment: ComposerAudioAttachment = {
+          kind: 'audio',
+          id: randomUUID() as DraftAttachmentId,
+          file,
+        }
+        this.draftAttachments.set(attachment.id, attachment)
         return attachment
       }
       const attachment: ComposerFileAttachment = {
@@ -374,6 +458,8 @@ export class ConversationController extends Service implements IConversation {
     for (const id of ids) {
       const attachment = this.draftAttachments.get(id)
       if (attachment === undefined) continue
+      // An audio draft carries no upload to stage or drop.
+      if (attachment.kind === 'audio') continue
       if (attachment.kind === 'image' && !uploadImages) this.dropUpload(id)
       else this.beginFileUpload(sessionId, attachment)
     }
@@ -480,6 +566,7 @@ export class ConversationController extends Service implements IConversation {
    * receipts from their completed background uploads and never reread browser bytes.
    * @param attachmentIds - ordered draft-local attachment ids.
    * @returns wire payloads in id order.
+   * @throws when a draft is missing, a file upload has not settled, or the batch carries audio, which no command field accepts.
    */
   async serializeDraftAttachments(
     attachmentIds: readonly DraftAttachmentId[],
@@ -492,6 +579,9 @@ export class ConversationController extends Service implements IConversation {
     return {
       attachments: await Promise.all(attachments.map(async (attachment) => {
         if (attachment.kind === 'image') return { type: 'image' as const, ...await this.encodeImage(attachment.file) }
+        if (attachment.kind === 'audio') {
+          throw new Error('conversation.serializeDraftAttachments: a command cannot carry an audio prompt part')
+        }
         const upload = uploads[attachment.id]
         if (upload === undefined || upload.status !== 'ready') {
           throw new Error('conversation.serializeDraftAttachments: one or more files have not finished uploading')
@@ -592,7 +682,9 @@ export class ConversationController extends Service implements IConversation {
    * file is released, and each image leaves the registry, handing its preview
    * URL to the durable image cache (seeded under the admitted reference so the
    * transcript node renders immediately while the cache reads canonical
-   * bytes) or revoking it when the cache already holds that reference.
+   * bytes) or revoking it when the cache already holds that reference. An audio
+   * draft leaves without consuming an admitted reference, because no route reads
+   * stored audio.
    */
   private settleSubmittedAttachments(
     sessionId: SessionId,
@@ -602,6 +694,10 @@ export class ConversationController extends Service implements IConversation {
     const uiConversation = this.ctx.get('uiConversation')
     let observedIndex = 0
     for (const attachment of attachments) {
+      if (attachment.kind === 'audio') {
+        this.releaseDraftAttachment(attachment.id)
+        continue
+      }
       const live = this.draftAttachments.get(attachment.id)
       const ref = retirement.attachments[observedIndex++]
       if (live === undefined) continue
@@ -621,7 +717,7 @@ export class ConversationController extends Service implements IConversation {
   private async encodeImage(file: File): Promise<Omit<Extract<SubmitAttachment, { type: 'image' }>, 'type'>> {
     return {
       mediaType: imageMediaType(file.type),
-      data: await base64ImageOf(file),
+      data: await base64Of(file),
       ...(file.name === '' ? {} : { name: file.name }),
     }
   }

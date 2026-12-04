@@ -18,7 +18,14 @@ const EMPTY_TEXT_FACTS: Readonly<Partial<UserTextFacts>> = {}
 
 type UserImage = Extract<UserMessageNode['content'][number], { type: 'image' }>
 type UserFile = Extract<UserMessageNode['content'][number], { type: 'file' }>
-function contentParts(content: readonly unknown[]): {
+type UserAudio = Extract<UserMessageNode['content'][number], { type: 'audio' }>
+
+/**
+ * Split one user message into presentation text and ordered attachments.
+ * @param content - Durable user content blocks, or the blocks a replayed log carries.
+ * @returns the joined text, the attachment sequence in prompt order, and blocks without presentation.
+ */
+export function contentParts(content: readonly unknown[]): {
   text: string
   attachments: UserContentAttachment[]
   rest: unknown[]
@@ -34,6 +41,13 @@ function contentParts(content: readonly unknown[]): {
     }
     else if (b.type === 'file' && b.attachment !== undefined) {
       attachments.push({ type: 'file', file: (b as UserFile).attachment })
+    }
+    else if (b.type === 'audio') {
+      const audio = b as UserAudio
+      attachments.push({
+        type: 'audio',
+        audio: { mediaType: audio.mediaType, bytes: Math.round(audio.data.length * 3 / 4) },
+      })
     }
     else rest.push(block)
   }
@@ -285,8 +299,10 @@ export function PendingSubmissionBubble({ submission, loadImage, renderFactorySl
     [submission.text],
   )
   const previewAttachments = useMemo<readonly UserContentAttachment[]>(
-    () => submission.attachments.map(attachment => attachment.type === 'image'
-      ? {
+    () => submission.attachments.map((attachment): UserContentAttachment => {
+      if (attachment.type === 'audio') return { type: 'audio', audio: attachment.value }
+      if (attachment.type === 'file') return { type: 'file', file: attachment.value }
+      return {
         type: 'image',
         image: {
           preview: {
@@ -297,7 +313,7 @@ export function PendingSubmissionBubble({ submission, loadImage, renderFactorySl
           },
         },
       }
-      : { type: 'file', file: attachment.value }),
+    }),
     [submission.attachments],
   )
   return (

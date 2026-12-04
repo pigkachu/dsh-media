@@ -31,7 +31,11 @@ import type { ReferenceInsert } from './contract/draft-editor.ts'
 import { createConversationStore, readConversationViewPreference } from './stores.ts'
 import { formatFileMention } from '@deepseek-ai/dsh-file-reference/grammar'
 import { workspaceTitleOf } from '@deepseek-ai/dsh-util-workspace-path'
-import { ConversationController, UnsupportedImageMediaTypeError, isImageMediaType } from './service.ts'
+import {
+  AudioAttachmentTooLargeError, ConversationController, UnsupportedImageMediaTypeError, isAudioMediaType,
+  isImageMediaType,
+} from './service.ts'
+import { imageSizeText } from './image-labels.ts'
 import type { IConversation } from './service.ts'
 import { ComposerBlockRegistry } from './input/blocks.ts'
 import type { ComposerBlock } from './contract/composer-blocks.ts'
@@ -508,7 +512,8 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
             if (bridge === undefined && directory) return t('attachment.directoryDesktopOnly')
             const path = bridge?.pathFor(file) ?? ''
             if (directory && path === '') return t('attachment.pathUnavailable')
-            if (path === '' || (!directory && isImageMediaType(file.type))) {
+            // Audio travels as bytes, so a Desktop path reference would lose the clip.
+            if (path === '' || (!directory && (isImageMediaType(file.type) || isAudioMediaType(file.type)))) {
               uploads.push(file)
               continue
             }
@@ -533,6 +538,9 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
             return null
           } catch (error: unknown) {
             if (error instanceof UnsupportedImageMediaTypeError) return t('image.unsupportedType')
+            if (error instanceof AudioAttachmentTooLargeError) {
+              return t('audio.fileTooLarge', { size: imageSizeText(error.limit) })
+            }
             return error instanceof Error ? error.message : String(error)
           }
         },

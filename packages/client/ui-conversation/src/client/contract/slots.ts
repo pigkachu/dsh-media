@@ -33,7 +33,7 @@ declare module '@deepseek-ai/dsh-client-ui-context-menu/client' {
 }
 
 /** Browser-owned draft attachment that has not crossed the durable Host boundary. */
-export type ComposerAttachment = ComposerImageAttachment | ComposerFileAttachment
+export type ComposerAttachment = ComposerImageAttachment | ComposerFileAttachment | ComposerAudioAttachment
 
 /**
  * Browser-owned image. An ordinary Session's draft uploads it to the Host as
@@ -54,6 +54,17 @@ export interface ComposerImageAttachment {
 /** Browser-owned generic file whose bytes upload to the Host as soon as it is picked. */
 export interface ComposerFileAttachment {
   kind: 'file'
+  id: DraftAttachmentId
+  file: File
+}
+
+/**
+ * Browser-owned audio clip. Audio never uploads: the attachment store has no
+ * audio role, so the bytes travel base64-encoded inside the user prompt at send
+ * time, which also keeps the request reconstructable from the session log.
+ */
+export interface ComposerAudioAttachment {
+  kind: 'audio'
   id: DraftAttachmentId
   file: File
 }
