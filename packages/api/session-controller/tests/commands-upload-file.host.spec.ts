@@ -286,6 +286,35 @@ describe('Session file uploads', () => {
     expect(followup).not.toHaveBeenCalled()
   })
 
+  it('admits an inline audio part unchanged without storing it', async () => {
+    const { controller, followup, saveFile, saveImages } = await uploadHarness()
+    await controller.prompt(promptRequest([
+      { type: 'audio', mediaType: 'audio/wav', data: 'UklGRg==', name: 'tone.wav' },
+      { type: 'text', text: 'listen' },
+    ]), USER_SOURCE)
+    expect(followup).toHaveBeenCalledTimes(1)
+    // The admitted block carries the bytes for the request; the display name has no home in an audio block.
+    expect((followup.mock.calls[0]?.[0] as UserMessage).content).toEqual([
+      { type: 'audio', data: 'UklGRg==', mediaType: 'audio/wav' },
+      { type: 'text', text: 'listen' },
+    ])
+    expect(saveImages).not.toHaveBeenCalled()
+    expect(saveFile).not.toHaveBeenCalled()
+  })
+
+  it('refuses an inline audio part for a model without audio input', async () => {
+    const { controller, followup, resolveModelInfo } = await uploadHarness()
+    resolveModelInfo.mockResolvedValue({
+      provider: 'fixture', id: 'fixture-model', name: 'Fixture', inputModalities: ['text', 'image'],
+    })
+    await expect(controller.prompt(promptRequest([
+      { type: 'audio', mediaType: 'audio/wav', data: 'UklGRg==' },
+    ]), USER_SOURCE)).rejects.toMatchObject({
+      code: 'session/attachment-invalid', details: { reason: 'MODEL_DOES_NOT_SUPPORT_AUDIO' },
+    })
+    expect(followup).not.toHaveBeenCalled()
+  })
+
   it('refuses image receipts whose uploads together exceed the message image-byte limit', async () => {
     const { controller, uploads, followup, saveImages } = await uploadHarness(undefined, {
       ...IMAGE_LIMITS, maxMessageImageBytes: 5,

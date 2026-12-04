@@ -77,6 +77,12 @@ export type PromptContentPart =
     readonly data: string
     readonly name?: string
   }
+  | {
+    readonly type: 'audio'
+    readonly mediaType: string
+    readonly data: string
+    readonly name?: string
+  }
   | { readonly type: 'file'; readonly receiptId: Branded<'file-upload-receipt-id'> }
 
 /** Complete model selection for one Session. */

@@ -29,10 +29,27 @@ export interface PendingSubmissionFileAttachment {
   readonly value: FileAttachmentRef
 }
 
+/** One inline audio clip shown by a local submission echo before durable admission. */
+export interface PendingSubmissionAudio {
+  /** Wire media type the bytes were captured as, for example `audio/wav`. */
+  readonly mediaType: string
+  /** Browser file name, when the file had one. */
+  readonly name?: string
+  /** Encoded size of the clip in bytes, when the submitter knows it. */
+  readonly bytes?: number
+}
+
+/** Audio branch of a local submission echo attachment. */
+export interface PendingSubmissionAudioAttachment {
+  readonly type: 'audio'
+  readonly value: PendingSubmissionAudio
+}
+
 /** One attachment displayed by a local submission echo, in prompt order. */
 export type PendingSubmissionAttachment =
   | PendingSubmissionImageAttachment
   | PendingSubmissionFileAttachment
+  | PendingSubmissionAudioAttachment
 
 /** Client surface selected when a local submission begins. */
 export type PendingSubmissionPlacement = 'transcript' | 'queued' | 'steering'
@@ -52,7 +69,7 @@ export interface PendingSubmission {
   readonly time: number
   /** Prompt text exactly as it will be sent (one text block). */
   readonly text: string
-  /** Ordered image previews and durable file metadata matching the prompt attachments. */
+  /** Ordered image previews, durable file metadata, and audio clips matching the prompt attachments. */
   readonly attachments: readonly PendingSubmissionAttachment[]
 }
 

@@ -345,18 +345,26 @@ export class SessionCommandController {
     )
     // Encoded images and image upload receipts both make an image prompt.
     const hasImage = admission.content.some(part => part.type === 'image')
+    const hasAudio = admission.content.some(part => part.type === 'audio')
     const admit = async (): Promise<SessionPromptValue> => {
       try {
         if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
-        if (hasImage) {
+        if (hasImage || hasAudio) {
           const current = agent.model.current()
           if (current !== undefined) {
             const model = await this.ctx.llm.resolveModelInfo(current.provider, current.model)
-            if (model.inputModalities !== undefined && !model.inputModalities.includes('image')) {
+            if (hasImage && model.inputModalities !== undefined && !model.inputModalities.includes('image')) {
               throw new RemoteError(
                 'session/attachment-invalid',
                 `Model "${current.model}" does not support image input.`,
                 { reason: 'MODEL_DOES_NOT_SUPPORT_IMAGES' },
+              )
+            }
+            if (hasAudio && model.inputModalities !== undefined && !model.inputModalities.includes('audio')) {
+              throw new RemoteError(
+                'session/attachment-invalid',
+                `Model "${current.model}" does not support audio input.`,
+                { reason: 'MODEL_DOES_NOT_SUPPORT_AUDIO' },
               )
             }
           }

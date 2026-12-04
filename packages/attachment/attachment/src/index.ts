@@ -124,7 +124,9 @@ export abstract class AttachmentStore extends Service {
 
   /**
    * Admit one Host prompt and replace each encoded image with its durable reference.
-   * Text, durable file references, and already stored images pass through unchanged.
+   * Text, durable file references, inline audio, and already stored images pass
+   * through unchanged; audio never becomes an attachment because no route reads
+   * stored audio.
    * Every image part counts toward `maxImagesPerMessage` and `maxMessageImageBytes`;
    * a stored image counts the bytes of the upload that stored it. Refused content
    * starts no writes. A prompt without encoded images performs no storage operation.
@@ -151,6 +153,7 @@ export abstract class AttachmentStore extends Service {
     return content.map((part) => {
       if (part.type === 'text') return { type: 'text', text: part.text }
       if (part.type === 'file') return { type: 'file', attachment: part.attachment }
+      if (part.type === 'audio') return { type: 'audio', data: part.data, mediaType: part.mediaType }
       if ('attachment' in part) return { type: 'image', attachment: part.attachment }
       return { type: 'image', attachment: refs[next++] as ImageAttachmentRef }
     })
