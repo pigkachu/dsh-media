@@ -1,8 +1,7 @@
 /** Reusable user contents inside a caller-owned message row. */
-import { Fragment } from 'react'
-import type { ReactNode } from 'react'
-import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots'
-import { fileExtension, FileTypeIcon, fileSizeText, JsonBlock, UserMessageBubble } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Fragment, type ReactNode } from 'react'
+import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { fileExtension, FileTypeIcon, fileSizeText, JsonBlock, UserMessageBubble } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { UserContentAttachment } from '../contract/slots.ts'
 import css from './MessageItem.module.css'
 
