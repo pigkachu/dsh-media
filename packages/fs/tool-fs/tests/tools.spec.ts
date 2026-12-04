@@ -182,7 +182,7 @@ describe('registration', () => {
     expect((await ToolFs.Config['~standard'].validate(config)).issues).toBeDefined()
   })
 
-  it('registers read, write, and edit', async () => {
+  it('registers the default tool set', async () => {
     const { ctx } = await setup()
     expect(ctx.tools.schemas().map(s => s.name).sort()).toEqual(['edit', 'read', 'write'])
   })

@@ -911,7 +911,7 @@ describe('image admission failures', () => {
 })
 
 describe('registration surface', () => {
-  it('registers only read_image without text guidance', async () => {
+  it('registers read_image without text guidance', async () => {
     const ctx = await setup({ toolFs: { read: false, write: false, edit: false } })
     try {
       expect(ctx.tools.schemas().map(tool => tool.name)).toEqual(['read_image'])

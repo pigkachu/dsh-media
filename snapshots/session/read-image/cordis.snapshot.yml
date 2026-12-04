@@ -44,7 +44,10 @@
               - id: deepseek-v4-pro
                 inputModalities: [text]
               - id: deepseek-v4-flash-vision-exp
-                inputModalities: [text, image]
+                # Stands in for any route that accepts inline media, so the
+                # read_image fixtures pass the same input-modality gate a real
+                # route applies. The replay provider never inspects the list.
+                inputModalities: [text, image, audio, video]
 
 - id: attachment-local
   name: '@deepseek-ai/dsh-attachment-local'

@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-03-inline-audio-input.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-03-inline-audio-input.md
+/agent-note-inline-audio-input:
+  en: 785ab32a855cb039
+  zh: ededda0e8d30d39f
+/agent-note-inline-audio-input/problem:
+  en: c0fe2f3e4bfe85f9
+  zh: c8f335dad2dd6cfe
+/agent-note-inline-audio-input/decision:
+  en: a15c7c13f167e5ac
+  zh: a15c7c13f167e5ac
+/agent-note-inline-audio-input/decision/audio-is-user-message-content:
+  en: 0a6d278e9119d30b
+  zh: 130a62b4c69cd76e
+/agent-note-inline-audio-input/decision/the-media-readers-are-gone:
+  en: 627f5525a46f2e96
+  zh: 89c7d81e5bf20438
+/agent-note-inline-audio-input/verification:
+  en: 92fda9448dc72117
+  zh: faab27a180ce1b7b
+/agent-note-inline-audio-input/alternatives-considered:
+  en: 5bf52c7d8acaf800
+  zh: 3c5e090792c8cb8c
+/agent-note-inline-audio-input/consequences:
+  en: 00f4d8d9546765f6
+  zh: c4de0061043e124b

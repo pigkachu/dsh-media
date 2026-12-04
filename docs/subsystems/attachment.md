@@ -77,6 +77,12 @@ type PromptContentPart =
     readonly data: string
     readonly name?: string
   }
+  | {
+    readonly type: 'audio'
+    readonly mediaType: string
+    readonly data: string
+    readonly name?: string
+  }
 ```
 
 ```ts type-equiv
@@ -97,6 +103,7 @@ type AttachmentAdmissionPart =
 type AdmittedPromptContentPart =
   | { readonly type: 'text'; readonly text: string }
   | { readonly type: 'image'; readonly attachment: ImageAttachmentRef }
+  | { readonly type: 'audio'; readonly data: string; readonly mediaType: string }
   | { readonly type: 'file'; readonly attachment: FileAttachmentRef }
 ```
 
