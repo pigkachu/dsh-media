@@ -1140,15 +1140,19 @@ function displayableBadge(value: unknown): boolean {
     && texts.every(entry => typeof entry === 'string' && entry.trim() !== '')
 }
 
+/** Modalities a replay route may declare; a new merge-extensible modality lands here in the same change. */
+function isConfiguredModality(value: unknown): value is ModelModality {
+  return value === 'text' || value === 'image' || value === 'audio' || value === 'video'
+}
+
 function validateConfiguredModels(providers: ReplayProviderConfig[] | undefined): void {
   for (const provider of providers ?? []) {
     for (const model of provider.models ?? []) {
       const modalities: unknown = model.inputModalities
-      if (modalities !== undefined && (!Array.isArray(modalities)
-        || !modalities.every((modality: unknown) => modality === 'text' || modality === 'image'))) {
+      if (modalities !== undefined && (!Array.isArray(modalities) || !modalities.every(isConfiguredModality))) {
         throw new Error(
           `llm-replay: provider "${provider.id}" model "${model.id}" inputModalities `
-          + 'must be an array containing only "text" and "image"',
+          + 'must be an array containing only "text", "image", "audio", and "video"',
         )
       }
       const imageRequestTokens: unknown = model.imageRequestTokens

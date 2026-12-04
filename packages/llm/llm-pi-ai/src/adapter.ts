@@ -60,6 +60,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { idleWatchdog, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import type { ResolvedPiAiProviderProfile } from './config.ts'
 import { requestImageTarget, toPiContext } from './context.ts'
+import type { PiMediaRequest } from './context.ts'
 import { resolveImageRequestBudget } from './image-policy.ts'
 import { conversationUpdates, createModels, getSupportedThinkingLevels } from './models.ts'
 import { toStreamChunks } from './stream.ts'
@@ -136,6 +137,12 @@ export interface PiAiAdapterOptions {
    * conversation report them again.
    */
   onThinkingOmitted?: (detail: { provider: string; model: string; count: number }) => void
+  /**
+   * Observe the sampling knobs one route had no field for while encoding an
+   * inline audio or video block. Gemini documents that it ignores unsupported
+   * fields silently, so the harness reports them itself.
+   */
+  onMediaKnobDropped?: (detail: { provider: string; model: string; dropped: readonly string[] }) => void
 }
 
 /** The two auth injectables a pi-ai collection is built with. */
@@ -447,16 +454,33 @@ export class PiAiAdapter extends LlmAdapter {
       if (containsImage && !model.input.includes('image')) {
         throw new LlmError(`pi-ai model "${model.id}" does not support image input`, 'UNSUPPORTED_CONTENT')
       }
+      const containsAudio = options.messages.some(message => message.content.some(block => block.type === 'audio'))
+      if (containsAudio && !model.input.includes('audio')) {
+        throw new LlmError(`pi-ai model "${model.id}" does not support audio input`, 'UNSUPPORTED_CONTENT')
+      }
+      const containsVideo = options.messages.some(message => message.content.some(block => block.type === 'video'))
+      if (containsVideo && !model.input.includes('video')) {
+        throw new LlmError(`pi-ai model "${model.id}" does not support video input`, 'UNSUPPORTED_CONTENT')
+      }
       const attachments = containsImage ? this.config.resolveAttachments?.() : undefined
       if (containsImage && attachments === undefined) {
         throw new LlmError('pi-ai image input requires the durable attachment service', 'UNSUPPORTED_CONTENT')
       }
+      const media: PiMediaRequest | undefined = containsAudio || containsVideo
+        ? {
+          route: { baseUrl: model.baseUrl, model: model.id },
+          knobs: profile.media ?? {},
+          onDropped: (dropped) => {
+            this.config.onMediaKnobDropped?.({ provider: options.provider, model: options.model, dropped })
+          },
+        }
+        : undefined
       const onReplayDegrade = (reason: string): void => {
         this.config.onReplayDegrade?.({ provider: options.provider, model: options.model, reason })
       }
       const prefixDigests: PrefixDigests = new Map()
       const converted = attachments === undefined
-        ? toPiContext(request, undefined, onReplayDegrade, updates.systemPromptUpdate === 'in-history', prefixDigests)
+        ? toPiContext(request, undefined, onReplayDegrade, updates.systemPromptUpdate === 'in-history', prefixDigests, media)
         : await toPiContext({ ...request, signal: watchdog.signal }, {
           attachments,
           resolveImageAccess: ref => this.config.resolveImageAccess?.(attachments, ref),
@@ -464,7 +488,7 @@ export class PiAiAdapter extends LlmAdapter {
           maxRequestImages: profile.maxRequestImages,
           imageOffloadCountQuantum: profile.imageOffloadCountQuantum,
           requestImagePolicy: resolveImageRequestBudget(model, profile),
-        }, onReplayDegrade, updates.systemPromptUpdate === 'in-history', prefixDigests)
+        }, onReplayDegrade, updates.systemPromptUpdate === 'in-history', prefixDigests, media)
       const manualThinking = model.reasoning && reasoning !== undefined && reasoning !== 'off'
         && (model as Model<'anthropic-messages'>).compat?.forceAdaptiveThinking !== true
       const { context, digest } = bindThinkingToPrefix(converted, model.api, prefixDigests, manualThinking, (count) => {

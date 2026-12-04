@@ -1140,6 +1140,102 @@ describe('provider profile lifecycle', () => {
     })).rejects.toMatchObject({ code: 'UNSUPPORTED_CONTENT' })
   })
 
+  it('rejects audio and video input the selected model does not declare', async () => {
+    const adapter = adapterOf({ openai: {}, deepseek: {} })
+    const drain = async (options: Parameters<PiAiAdapter['stream']>[0]): Promise<void> => {
+      for await (const _chunk of adapter.stream(options)) { /* drain */ }
+    }
+
+    await expect(drain({
+      provider: 'deepseek',
+      model: 'deepseek-v4-pro',
+      messages: [createUserMessage({
+        content: [{ type: 'audio', data: 'QUJD', mediaType: 'audio/wav' }],
+        source: { kind: 'model', provider: 'deepseek-official', model: 'deepseek-v4-flash' },
+      })],
+    })).rejects.toMatchObject({
+      code: 'UNSUPPORTED_CONTENT',
+      message: 'pi-ai model "deepseek-v4-pro" does not support audio input',
+    })
+    await expect(drain({
+      provider: 'deepseek',
+      model: 'deepseek-v4-pro',
+      messages: [createUserMessage({
+        content: [{ type: 'video', data: 'QUJD', mediaType: 'video/mp4' }],
+        source: { kind: 'model', provider: 'deepseek-official', model: 'deepseek-v4-flash' },
+      })],
+    })).rejects.toMatchObject({
+      code: 'UNSUPPORTED_CONTENT',
+      message: 'pi-ai model "deepseek-v4-pro" does not support video input',
+    })
+  })
+
+  it('reports the sampling knobs a route drops through the configured sink', async () => {
+    const dropped: unknown[] = []
+    const adapter = new PiAiAdapter({
+      profiles: () => resolveProfiles({
+        xiaomi: {
+          apiKeyEnv: 'PI_TEST_KEY',
+          media: { maxFrames: 64 },
+          models: [{ id: 'mimo-v2', input: ['text', 'audio', 'video'] }],
+        },
+      }),
+      resolveApiKey: () => Promise.resolve('test-key'),
+      auth: memoryAuth(),
+      onMediaKnobDropped: event => dropped.push(event),
+    })
+    const body = textEvents.map(event => `data: ${event}\n\n`).join('')
+    const stub = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body, {
+      headers: { 'content-type': 'text/event-stream' },
+    }))
+    try {
+      for await (const _chunk of adapter.stream({
+        provider: 'xiaomi',
+        model: 'mimo-v2',
+        messages: [createUserMessage({
+          content: [{ type: 'video', data: 'QUJD', mediaType: 'video/mp4' }],
+          source: { kind: 'model', provider: 'deepseek-official', model: 'deepseek-v4-flash' },
+        })],
+      })) { /* drain */ }
+    } finally {
+      stub.mockRestore()
+    }
+    expect(dropped).toEqual([{
+      provider: 'xiaomi',
+      model: 'mimo-v2',
+      dropped: ['maxFrames (MiMo caps frames at 2048 and takes no field)'],
+    }])
+  })
+
+  it('takes an empty sampling set when the profile configures no media knobs', async () => {
+    const dropped: unknown[] = []
+    const adapter = new PiAiAdapter({
+      profiles: () => resolveProfiles({
+        xiaomi: { apiKeyEnv: 'PI_TEST_KEY', models: [{ id: 'mimo-v3', input: ['text', 'audio', 'video'] }] },
+      }),
+      resolveApiKey: () => Promise.resolve('test-key'),
+      auth: memoryAuth(),
+      onMediaKnobDropped: event => dropped.push(event),
+    })
+    const body = textEvents.map(event => `data: ${event}\n\n`).join('')
+    const stub = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body, {
+      headers: { 'content-type': 'text/event-stream' },
+    }))
+    try {
+      for await (const _chunk of adapter.stream({
+        provider: 'xiaomi',
+        model: 'mimo-v3',
+        messages: [createUserMessage({
+          content: [{ type: 'video', data: 'QUJD', mediaType: 'video/mp4' }],
+          source: { kind: 'model', provider: 'deepseek-official', model: 'deepseek-v4-flash' },
+        })],
+      })) { /* drain */ }
+    } finally {
+      stub.mockRestore()
+    }
+    expect(dropped).toEqual([])
+  })
+
   it('validates profiles at the shared resolver boundary', () => {
     expect(() => resolveProfiles({
       openai: { streamIdleTimeoutMs: 0 },

@@ -11,7 +11,7 @@ import { createDeveloperMessage, type ToolCallId, createAssistantMessage, create
 import type { ContentBlock, GenerateOptions, Message, RequestUserInput } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import { toPiContext } from '../src/context.ts'
-import type { PiImageRequestContext } from '../src/context.ts'
+import type { PiImageRequestContext, PiMediaRequest } from '../src/context.ts'
 import { toPiAssistant } from '../src/replay.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -764,5 +764,80 @@ describe('pi-ai system prompt source', () => {
     const read = vi.fn()
     await expect(toPiContext(options, imageContext(projectionStore(read)))).rejects.toThrow(error)
     expect(read).not.toHaveBeenCalled()
+  })
+})
+
+describe('route-encoded inline media', () => {
+  function media(overrides: Partial<PiMediaRequest> = {}): PiMediaRequest {
+    return {
+      route: { baseUrl: 'https://api.xiaomimimo.com/v1', model: 'mimo-v2' },
+      knobs: { fps: 2 },
+      ...overrides,
+    }
+  }
+
+  it('attaches the route wire object to an audio item', () => {
+    const context = toPiContext(
+      request([user([{ type: 'audio', data: 'QUJD', mediaType: 'audio/wav' }])]),
+      undefined, undefined, false, undefined, media(),
+    )
+    expect(context.messages[0]).toHaveProperty('content.0.transport', {
+      type: 'input_audio',
+      input_audio: { data: 'data:audio/wav;base64,QUJD' },
+    })
+  })
+
+  it('places the video sampling knob beside the type tag', () => {
+    const context = toPiContext(
+      request([user([{ type: 'video', data: 'QUJD', mediaType: 'video/mp4' }])]),
+      undefined, undefined, false, undefined, media(),
+    )
+    expect(context.messages[0]).toHaveProperty('content.0.transport', {
+      type: 'video_url',
+      video_url: { url: 'data:video/mp4;base64,QUJD' },
+      fps: 2,
+    })
+  })
+
+  it('reports the knobs the route could not carry', () => {
+    const onDropped = vi.fn()
+    toPiContext(
+      request([user([{ type: 'video', data: 'QUJD', mediaType: 'video/mp4' }])]),
+      undefined, undefined, false, undefined,
+      media({ knobs: { maxFrames: 64 }, onDropped }),
+    )
+    expect(onDropped).toHaveBeenCalledWith(['maxFrames (MiMo caps frames at 2048 and takes no field)'])
+  })
+
+  it('refuses a route with no verified wire shape instead of guessing', () => {
+    expect(() => toPiContext(
+      request([user([{ type: 'audio', data: 'QUJD', mediaType: 'audio/wav' }])]),
+      undefined, undefined, false, undefined,
+      media({ route: { baseUrl: 'https://relay.example.com/v1', model: 'glm-5.3-flash' } }),
+    )).toThrow(expect.objectContaining({ code: 'UNSUPPORTED_CONTENT' }))
+  })
+
+  it('leaves the item to the adapter default when the caller supplies no route', () => {
+    const context = toPiContext(request([user([{ type: 'audio', data: 'QUJD', mediaType: 'audio/wav' }])]))
+    expect(context.messages[0]).not.toHaveProperty('content.0.transport')
+  })
+
+  it('projects audio and video on the image-capable path', async () => {
+    const context = await toPiContext(
+      request([user([
+        { type: 'audio', data: 'QUJD', mediaType: 'audio/wav' },
+        { type: 'video', data: 'QUJD', mediaType: 'video/mp4' },
+      ])]),
+      imageContext(attachments), undefined, false, undefined, media(),
+    )
+    expect(context.messages[0]).toHaveProperty('content.0.transport', {
+      type: 'input_audio',
+      input_audio: { data: 'data:audio/wav;base64,QUJD' },
+    })
+    expect(context.messages[0]).toHaveProperty('content.1.transport', {
+      type: 'video_url',
+      video_url: { url: 'data:video/mp4;base64,QUJD' },
+      fps: 2,
+    })
   })
 })

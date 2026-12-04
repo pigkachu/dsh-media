@@ -2222,13 +2222,13 @@ describe('apply (the plugin entry)', () => {
 
   it.each([
     ['a string', 'image'],
-    ['an unknown modality', ['audio']],
+    ['an unknown modality', ['hologram']],
   ])('rejects inputModalities configured as %s during load', (_case, inputModalities) => {
     const ctx = new Context()
     const providers = [{ id: 'm', models: [{ id: 'm', inputModalities }] }] as unknown as
       NonNullable<Config['providers']>
     expect(() => { apply(ctx, { file, providers }) }).toThrow(
-      'llm-replay: provider "m" model "m" inputModalities must be an array containing only "text" and "image"',
+      'llm-replay: provider "m" model "m" inputModalities must be an array containing only "text", "image", "audio", and "video"',
     )
   })
 

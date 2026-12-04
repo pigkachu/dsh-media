@@ -59,8 +59,13 @@ describe('reasoning schema boundary', () => {
 
 describe('modality schema boundary', () => {
   it('rejects a modality pi-ai does not know, at either level', () => {
-    expect(configWith({ input: ['audio'] })).toThrow(/expected/)
-    expect(routeWith({ defaultInput: ['text', 'audio'] })).toThrow(/expected/)
+    expect(configWith({ input: ['hologram'] })).toThrow(/expected/)
+    expect(routeWith({ defaultInput: ['text', 'hologram'] })).toThrow(/expected/)
+  })
+
+  it('accepts the audio and video modalities this build declares', () => {
+    expect(configWith({ input: ['audio', 'video'] })).not.toThrow()
+    expect(routeWith({ defaultInput: ['text', 'audio', 'video'] })).not.toThrow()
   })
 
   it('refuses a route whose models could accept nothing', () => {

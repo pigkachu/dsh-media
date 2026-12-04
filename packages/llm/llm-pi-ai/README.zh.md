@@ -118,6 +118,12 @@ profile 的 `models` 列表会替换而非扩展路由的已安装目录；每�
 
 对于自托管 Chat Completions 端点，`thinkingTokenBudgetField` 选择推理预算参数，`vllmPriority` 在服务端启用优先级调度时设置整数调度优先级。模板参数接受 `$var: thinking.budget`。`openai-responses` 网关可设置 `supportsMaxOutputTokens: false` 来省略 `max_output_tokens`；Azure 与 Codex 传输会忽略这个共享兼容字段。这些控制均需显式启用；目录拥有的 Anthropic effort 和回退能力不是可配置开关。
 
+### 发送音频与视频
+
+音频与视频输入没有 OpenAI 规范，因此每个加入它的网关都自选了字段位置与取值语义。`input_audio.data` 在 OpenAI 与 TokenPlus 中转站装裸 base64、在 MiMo 与百炼装完整 `data:` URI、在 Gemini 装任意 URI；采样旋钮在硅基流动位于 `video_url` 内部，在 MiMo 与百炼则与内容块的 `type` 同级。因此适配器以提供方 base URL 与模型 id 为键逐路由选择编码器，把拼装完成的 content 对象挂上去，由已安装的 pi-ai 原样发出。没有已验证线上形状的路由以 `UNSUPPORTED_CONTENT` 失败，而不是发出一个看起来权威、实际会被上游拒掉的猜测体。这涵盖 Kimi（其视频字段只接受已上传的 `ms://` 文件 id），以及所有形状尚未确认的厂商与中转站。
+
+`media` 设定本次请求希望携带的采样提示：`fps`、`maxFrames` 与 `mediaResolution`（`default` 或 `max`）。每条路由保留自己有字段的提示，其余经 `onMediaKnobDropped` 适配器回调上报——Gemini 明确说明会静默忽略不支持的参数，不能指望任何网关报错。字段缺席即表示本次不要求，适配器不提供任何默认提示。MiMo 的 `fps` 范围是 0.1–10，超出范围的值会被上报而不是发出。
+
 ### 运行时更改配置
 
 每次操作捕获当前 `providers` Config 引用。新增或修改的 provider 配置在表单持久化前验证；未更改的目录故障仍可编辑。路由集合或重试策略变化时原子更新注册；如果其他适配器已拥有所请求的路由，则保留先前路由。
@@ -279,6 +285,9 @@ pi-ai 事件变成 harness 的推理、文本、工具调用、用量与 finish 
 - **不支持 `GenerateOptions.stop`**——pi-ai 的通用流式选项无法跨提供方保证停止序列行为。
 - **对话更新支持只来自已安装的 pi-ai 目录**——原生系统与工具更新需要目录模型的对话中 compat 标志，profile 不能设置这些标志。手工声明的路由与未标记的模型会以用户角色提醒接收后续系统文本，并在每次请求开头接收完整的当前工具列表。
 - **图片只在 user 与工具结果消息中被接受**——system、developer 或 assistant 历史中的图片在两条转换路径上都会以 `UNSUPPORTED_CONTENT` 失败。
+- **内联音频与视频只在 user 与工具结果消息中被接受**——同样的两条转换路径不会把它们带到其他位置。
+- **视频上传路由尚未实现**——Kimi 只接受已上传的 `ms://` 文件 id，这需要在请求前完成一次异步上传；在此之前该路由拒绝视频，而不是内联它无法发送的字节。
+- **媒体矩阵有一部分尚未验证**——所有 GLM 或中转形状都不在编码器表中，因此这些路由拒绝音频或视频而不是猜测。只有探针才能把一条路由移进表中。
 - **提供方 HTTP 状态不可用**——pi-ai 错误事件不跨提供方暴露稳定 HTTP 状态，失败按错误文本分类。信息以 4xx 或 5xx 状态码开头时（Anthropic 与 OpenAI SDK 的错误即如此），状态码规则只读取该状态码。其他格式（如 `Mistral API error (<status>): <body>`）仍会匹配信息中任意位置引用的状态码；配额、限流与无效请求的措辞规则读取整条信息，因此网关在 5xx 响应体中转述上游的 `insufficient_quota` 或 `invalid_request_error` 时，会分类为不重试的 `QUOTA` 或 `INVALID_REQUEST`。
 - **重试策略由提供方自有，而非 SDK 重试**——pi-ai SDK 重试保持禁用，因此持久 agent（智能体）步骤与 `llm/retry` 事件拥有每个可见尝试，直接 `ctx.llm.stream()` 调用仍是单次尝试。
 - **流式 JSON 工具调用参数避免逐 delta 重复解析**——安装的 pi-ai 带有 [`patches/@earendil-works__pi-ai@1.3.0.patch`](../../../patches/@earendil-works__pi-ai@1.3.0.patch)，它移除了每个流适配器中对整段累计参数 JSON 的逐 delta 重新解析（上游 [earendil-works/pi#9265](https://github.com/earendil-works/pi/issues/9265)）；未打补丁时，数 MB 的参数流会在事件循环上消耗 O(n²) CPU，并使进程内所有会话停滞。完成事件提供解析后的参数；Responses 可能在参数完成和输出项完成时分别解析。本适配器只读取 delta 字符串与最终参数。每次升级 pi-ai 时都要重新应用或撤销该补丁。

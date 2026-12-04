@@ -7,7 +7,7 @@
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { extractTextContent, requestImageBudgetFailure, uniqueRequestImageRefs } from '@deepseek-ai/dsh-llm/message'
 import { contentHasImage, LlmError, offloadedImageText, projectOffloadedImages, requestImageHandleText } from '@deepseek-ai/dsh-llm'
-import type { ContentBlock, GenerateOptions, ImageAttachmentAccessResolver, Message, RequestMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import type { AudioBlock, ContentBlock, GenerateOptions, ImageAttachmentAccessResolver, Message, RequestMessage, ToolCallId, VideoBlock } from '@deepseek-ai/dsh-llm'
 import type { AttachmentId } from '@deepseek-ai/dsh-attachment/types'
 import type {
   AttachmentStore,
@@ -15,14 +15,70 @@ import type {
   ImageRequestTarget,
   RequestImageAttachment,
 } from '@deepseek-ai/dsh-attachment'
-import type { Context as PiContext, ImageContent, Message as PiMessage, SystemMessage, TextContent, Tool as PiTool } from '@earendil-works/pi-ai'
+import type { Context as PiContext, AudioContent, ImageContent, Message as PiMessage, SystemMessage, TextContent, Tool as PiTool, VideoContent } from '@earendil-works/pi-ai'
+import { encodeAudio, encodeVideo } from './media-transport.ts'
+import type { MediaKnobs, MediaRoute, MediaWireValue } from './media-transport.ts'
 import { toPiAssistant } from './replay.ts'
 import type { PrefixDigests } from './prefix-binding.ts'
 import { requestImageDimensions } from '@deepseek-ai/dsh-attachment'
 import { DEFAULT_REQUEST_IMAGE_MAX_BYTES, DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET } from './config.ts'
 
-function textBlocks(content: readonly ContentBlock[]): TextContent[] {
-  return content.filter((block): block is TextContent => block.type === 'text' && block.text.length > 0)
+/** One audio content item that may carry a route-encoded wire object. */
+interface AudioPart extends AudioContent {
+  /** Complete provider content object for this route; the vendored adapter emits it verbatim. */
+  readonly transport?: Readonly<Record<string, MediaWireValue>>
+}
+
+/** One video content item that may carry a route-encoded wire object. */
+interface VideoPart extends VideoContent {
+  /** Complete provider content object for this route; the vendored adapter emits it verbatim. */
+  readonly transport?: Readonly<Record<string, MediaWireValue>>
+}
+
+/** Inline content this converter builds, including the optional wire object. */
+type MediaContent = TextContent | ImageContent | AudioPart | VideoPart
+
+/**
+ * Audio and video encoding for one request.
+ *
+ * The vendor extensions never converged, so a route with no registered dialect
+ * is refused instead of guessed: an invented field shape produces a request
+ * that looks authoritative and fails upstream.
+ */
+export interface PiMediaRequest {
+  /** Provider base URL and model id that select the wire dialect. */
+  readonly route: MediaRoute
+  /** Sampling hints this request wants to carry; each route keeps what it has a field for. */
+  readonly knobs: MediaKnobs
+  /** Receives the knob descriptions a route could not carry, once per encoded block. */
+  readonly onDropped?: (dropped: readonly string[]) => void
+}
+
+/**
+ * Attach the route's wire object to one inline media item.
+ * @param item - the pi-ai content item holding the raw bytes.
+ * @param block - the harness block the item was built from.
+ * @param media - request media encoding; absent leaves the item on the adapter's default path.
+ * @returns the item, with `transport` set when a route encoded it.
+ * @throws {LlmError} `UNSUPPORTED_CONTENT` when the route has no field for this media kind.
+ */
+function mediaItem<T extends AudioPart | VideoPart>(
+  item: T,
+  block: AudioBlock | VideoBlock,
+  media: PiMediaRequest | undefined,
+): T {
+  if (media === undefined) return item
+  const encoded = block.type === 'audio'
+    ? encodeAudio(media.route, { data: block.data, mediaType: block.mediaType })
+    : encodeVideo(media.route, { data: block.data, mediaType: block.mediaType }, media.knobs)
+  if (encoded === undefined) {
+    throw new LlmError(
+      `pi-ai route ${media.route.baseUrl} has no ${block.type} wire dialect for model "${media.route.model}"`,
+      'UNSUPPORTED_CONTENT',
+    )
+  }
+  if (encoded.dropped.length > 0) media.onDropped?.(encoded.dropped)
+  return { ...item, transport: encoded.part }
 }
 
 /** Pre-join system text with blank lines because pi-ai joins separate blocks with single newlines. */
@@ -30,11 +86,36 @@ function systemText(content: readonly ContentBlock[]): string {
   return extractTextContent(content, { separator: '\n\n', trim: true })
 }
 
+/**
+ * Project the text, audio, and video blocks of an attachment-free message.
+ * Image blocks are rejected earlier on this path, so the result carries only
+ * the two media kinds whose bytes already live in the block.
+ */
+function inlineMediaContent(blocks: readonly ContentBlock[], media: PiMediaRequest | undefined): MediaContent[] {
+  const content: MediaContent[] = []
+  for (const block of blocks) {
+    switch (block.type) {
+      case 'text':
+        if (block.text.length > 0) content.push({ type: 'text', text: block.text })
+        break
+      case 'audio':
+        content.push(mediaItem({ type: 'audio', data: block.data, mimeType: block.mediaType }, block, media))
+        break
+      case 'video':
+        content.push(mediaItem({ type: 'video', data: block.data, mimeType: block.mediaType }, block, media))
+        break
+      default:
+        break
+    }
+  }
+  return content
+}
+
 /** Recover the pi-ai toolResult message for one harness tool-role message. */
 function toolResultOf(
   message: Extract<Message, { role: 'tool' }>,
   toolNames: Map<ToolCallId, string>,
-  content: (TextContent | ImageContent)[],
+  content: MediaContent[],
 ): PiMessage {
   return {
     role: 'toolResult',
@@ -68,8 +149,9 @@ function userContent(
   blocks: readonly ContentBlock[],
   requestImages: ReadonlyMap<AttachmentId, RequestImageAttachment>,
   resolveImageAccess: ImageAttachmentAccessResolver,
-): (TextContent | ImageContent)[] {
-  const content: (TextContent | ImageContent)[] = []
+  media: PiMediaRequest | undefined,
+): MediaContent[] {
+  const content: MediaContent[] = []
   for (const block of blocks) {
     switch (block.type) {
       case 'text':
@@ -88,6 +170,12 @@ function userContent(
         })
         break
       }
+      case 'audio':
+        content.push(mediaItem({ type: 'audio', data: block.data, mimeType: block.mediaType }, block, media))
+        break
+      case 'video':
+        content.push(mediaItem({ type: 'video', data: block.data, mimeType: block.mediaType }, block, media))
+        break
       default:
         // Other merge-extensible blocks are not user-input vocabulary for pi-ai.
         break
@@ -220,6 +308,7 @@ function textOnlyContext(
   supportsMidConvoSystemMessages: boolean,
   onReplayDegrade?: (reason: string) => void,
   prefixDigests?: PrefixDigests,
+  media?: PiMediaRequest,
 ): PiContext {
   assertSupportedHistory(options.messages)
   const split = splitSystemPrompt(options)
@@ -231,10 +320,10 @@ function textOnlyContext(
     }
     if (appendSharedHistory(message, options, messages, toolNames, supportsMidConvoSystemMessages, onReplayDegrade, prefixDigests)) continue
     if (message.role === 'tool') {
-      messages.push(toolResultOf(message, toolNames, textBlocks(message.content)))
+      messages.push(toolResultOf(message, toolNames, inlineMediaContent(message.content, media)))
       continue
     }
-    messages.push({ role: 'user', content: textBlocks(message.content), timestamp: 0 })
+    messages.push({ role: 'user', content: inlineMediaContent(message.content, media), timestamp: 0 })
   }
   return piContext(split.systemPrompt, options, messages)
 }
@@ -289,6 +378,7 @@ export function requestImageTarget(ref: ImageAttachmentRef, budget: PiImageReque
  * @param onReplayDegrade - forwarded to {@link toPiAssistant} for each assistant message.
  * @param supportsMidConvoSystemMessages - native model capability; otherwise later system text becomes a user-role system-reminder.
  * @param prefixDigests - receives the recorded request-prefix digest of each replayed assistant message that has one.
+ * @param media - audio and video encoding for this route; omit only when the request carries no inline media.
  * @returns the pi-ai context; `tools` is omitted when the request declares none.
  * @throws {LlmError} `UNSUPPORTED_CONTENT` for images in any history role, including a leading system message.
  */
@@ -298,6 +388,7 @@ export function toPiContext(
   onReplayDegrade?: (reason: string) => void,
   supportsMidConvoSystemMessages?: boolean,
   prefixDigests?: PrefixDigests,
+  media?: PiMediaRequest,
 ): PiContext
 /**
  * Convert harness history to a pi-ai Context while resolving durable images.
@@ -312,6 +403,7 @@ export function toPiContext(
  * @param onReplayDegrade - forwarded to {@link toPiAssistant} for each assistant message.
  * @param supportsMidConvoSystemMessages - native model capability; otherwise later system text becomes a user-role system-reminder.
  * @param prefixDigests - receives the recorded request-prefix digest of each replayed assistant message that has one.
+ * @param media - audio and video encoding for this route; omit only when the request carries no inline media.
  * @returns the asynchronously resolved pi-ai context.
  */
 export function toPiContext(
@@ -320,6 +412,7 @@ export function toPiContext(
   onReplayDegrade?: (reason: string) => void,
   supportsMidConvoSystemMessages?: boolean,
   prefixDigests?: PrefixDigests,
+  media?: PiMediaRequest,
 ): Promise<PiContext>
 export function toPiContext(
   options: GenerateOptions,
@@ -327,10 +420,11 @@ export function toPiContext(
   onReplayDegrade?: (reason: string) => void,
   supportsMidConvoSystemMessages = false,
   prefixDigests?: PrefixDigests,
+  media?: PiMediaRequest,
 ): PiContext | Promise<PiContext> {
   return images === undefined
-    ? textOnlyContext(options, supportsMidConvoSystemMessages, onReplayDegrade, prefixDigests)
-    : toPiContextWithImages(options, images, supportsMidConvoSystemMessages, onReplayDegrade, prefixDigests)
+    ? textOnlyContext(options, supportsMidConvoSystemMessages, onReplayDegrade, prefixDigests, media)
+    : toPiContextWithImages(options, images, supportsMidConvoSystemMessages, onReplayDegrade, prefixDigests, media)
 }
 
 async function toPiContextWithImages(
@@ -339,6 +433,7 @@ async function toPiContextWithImages(
   supportsMidConvoSystemMessages: boolean,
   onReplayDegrade?: (reason: string) => void,
   prefixDigests?: PrefixDigests,
+  media?: PiMediaRequest,
 ): Promise<PiContext> {
   const { attachments, resolveImageAccess, maxRequestImageBytes, maxRequestImages, imageOffloadCountQuantum } = images
   const requestImagePolicy = images.requestImagePolicy ?? {
@@ -369,10 +464,10 @@ async function toPiContextWithImages(
   for (const message of exactMessages) {
     if (appendSharedHistory(message, options, messages, toolNames, supportsMidConvoSystemMessages, onReplayDegrade, prefixDigests)) continue
     if (message.role === 'tool') {
-      messages.push(toolResultOf(message, toolNames, userContent(message.content, requestImages, resolveImageAccess)))
+      messages.push(toolResultOf(message, toolNames, userContent(message.content, requestImages, resolveImageAccess, media)))
       continue
     }
-    const content = userContent(message.content, requestImages, resolveImageAccess)
+    const content = userContent(message.content, requestImages, resolveImageAccess, media)
     messages.push({ role: 'user', content, timestamp: 0 })
   }
 

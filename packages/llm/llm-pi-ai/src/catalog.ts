@@ -48,6 +48,8 @@ export type PiAiModality = Model<Api>['input'][number]
 const MODALITY_GATE: Record<PiAiModality, true> = {
   text: true,
   image: true,
+  audio: true,
+  video: true,
 }
 
 /** Every request modality a profile may declare. */

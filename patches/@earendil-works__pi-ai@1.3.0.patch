@@ -98,3 +98,121 @@ index 7da1c45..296d131 100644
                  break;
              }
              case "toolcall_end":
+diff --git a/dist/api/openai-completions.js b/dist/api/openai-completions.js
+index 2e13492..741f06f 100644
+--- a/dist/api/openai-completions.js
++++ b/dist/api/openai-completions.js
+@@ -945,6 +945,29 @@ export function convertMessages(model, context, compat, options) {
+                             text: sanitizeSurrogates(item.text),
+                         };
+                     }
++                    else if (item.type === "audio") {
++                        // The harness encodes each vendor's wire shape; this only covers a caller that supplied none.
++                        if (item.transport !== undefined)
++                            return item.transport;
++                        const subtype = item.mimeType.slice(item.mimeType.lastIndexOf("/") + 1);
++                        return {
++                            type: "input_audio",
++                            input_audio: {
++                                data: item.data,
++                                format: subtype === "mpeg" ? "mp3" : subtype,
++                            },
++                        };
++                    }
++                    else if (item.type === "video") {
++                        if (item.transport !== undefined)
++                            return item.transport;
++                        return {
++                            type: "video_url",
++                            video_url: {
++                                url: `data:${item.mimeType};base64,${item.data}`,
++                            },
++                        };
++                    }
+                     else {
+                         return {
+                             type: "image_url",
+diff --git a/dist/providers/model-schema.d.ts b/dist/providers/model-schema.d.ts
+index fe11502..c0f2fb3 100644
+--- a/dist/providers/model-schema.d.ts
++++ b/dist/providers/model-schema.d.ts
+@@ -1,12 +1,12 @@
+ import { type Static, Type } from "typebox";
+ export declare const THINKING_LEVELS: readonly ["minimal", "low", "medium", "high", "xhigh", "max"];
+ export declare const MODEL_THINKING_LEVELS: readonly ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+-export declare const MODEL_INPUT_MODALITIES: readonly ["text", "image"];
++export declare const MODEL_INPUT_MODALITIES: readonly ["text", "image", "audio", "video"];
+ export declare const CACHE_RETENTIONS: readonly ["none", "short", "long"];
+ export declare const MODEL_PROMPT_CACHE_RETENTIONS: readonly ["short", "long"];
+ export declare const ThinkingLevelSchema: Type.TEnum<["minimal", "low", "medium", "high", "xhigh", "max"]>;
+ export declare const ModelThinkingLevelSchema: Type.TEnum<["off", "minimal", "low", "medium", "high", "xhigh", "max"]>;
+-export declare const ModelInputModalitySchema: Type.TEnum<["text", "image"]>;
++export declare const ModelInputModalitySchema: Type.TEnum<["text", "image", "audio", "video"]>;
+ export declare const CacheRetentionSchema: Type.TEnum<["none", "short", "long"]>;
+ export declare const ThinkingLevelMapSchema: Type.TObject<{
+     high: Type.TOptional<Type.TUnion<[Type.TString, Type.TNull]>>;
+diff --git a/dist/providers/model-schema.js b/dist/providers/model-schema.js
+index c16391d..95390e1 100644
+--- a/dist/providers/model-schema.js
++++ b/dist/providers/model-schema.js
+@@ -1,7 +1,7 @@
+ import { Type } from "typebox";
+ export const THINKING_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"];
+ export const MODEL_THINKING_LEVELS = ["off", ...THINKING_LEVELS];
+-export const MODEL_INPUT_MODALITIES = ["text", "image"];
++export const MODEL_INPUT_MODALITIES = ["text", "image", "audio", "video"];
+ export const CACHE_RETENTIONS = ["none", "short", "long"];
+ export const MODEL_PROMPT_CACHE_RETENTIONS = ["short", "long"];
+ export const ThinkingLevelSchema = Type.Enum(THINKING_LEVELS);
+diff --git a/dist/types.d.ts b/dist/types.d.ts
+index 022faa1..7ae95aa 100644
+--- a/dist/types.d.ts
++++ b/dist/types.d.ts
+@@ -262,6 +262,18 @@ export interface ImageContent {
+     data: string;
+     mimeType: string;
+ }
++/** An inline audio payload; OpenAI-compatible APIs send it as `input_audio`. */
++export interface AudioContent {
++    type: "audio";
++    data: string;
++    mimeType: string;
++}
++/** An inline video payload; OpenAI-compatible APIs send it as a `video_url` data URI. */
++export interface VideoContent {
++    type: "video";
++    data: string;
++    mimeType: string;
++}
+ export interface ToolCall {
+     type: "toolCall";
+     id: string;
+@@ -356,7 +368,7 @@ export interface SystemMessage {
+ }
+ export interface UserMessage {
+     role: "user";
+-    content: string | (TextContent | ImageContent)[];
++    content: string | (TextContent | ImageContent | AudioContent | VideoContent)[];
+     timestamp: number;
+ }
+ export interface AssistantMessage {
+@@ -415,7 +427,7 @@ export type ToolResultMessage<TDetails = JsonValue> = IsJsonCompatible<TDetails>
+     role: "toolResult";
+     toolCallId: string;
+     toolName: string;
+-    content: (TextContent | ImageContent)[];
++    content: (TextContent | ImageContent | AudioContent | VideoContent)[];
+     details?: JsonRepresentation<TDetails>;
+     /** Usage from the tool execution itself, if available. Not part of main LLM context accounting. */
+     usage?: Usage;
+@@ -428,8 +440,8 @@ export type ToolResultMessage<TDetails = JsonValue> = IsJsonCompatible<TDetails>
+     durationMs?: number;
+ } : never;
+ export type Message = SystemMessage | UserMessage | AssistantMessage | ToolResultMessage;
+-export type ImagesInputContent = TextContent | ImageContent;
+-export type ImagesOutputContent = TextContent | ImageContent;
++export type ImagesInputContent = TextContent | ImageContent | AudioContent | VideoContent;
++export type ImagesOutputContent = TextContent | ImageContent | AudioContent | VideoContent;
+ export interface ImagesContext {
+     input: ImagesInputContent[];
+ }

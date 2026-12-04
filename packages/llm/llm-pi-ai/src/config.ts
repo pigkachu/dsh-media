@@ -22,6 +22,7 @@ import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { resolveRetryPolicy, RetryPolicySchema } from '@deepseek-ai/dsh-llm'
 import type { ResolvedRetryPolicy, RetryPolicyConfig } from '@deepseek-ai/dsh-llm'
 import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
+import type { MediaKnobs } from './media-transport.ts'
 import {
   CACHE_CONTROL_FORMATS,
   CHAT_TEMPLATE_VARS,
@@ -209,6 +210,12 @@ export interface PiAiProviderProfile {
   requestImageMaxBytes?: number
   /** Provider-owned model-request retry policy; omission uses normal mode with five retries. */
   retryPolicy?: RetryPolicyConfig
+  /**
+   * Sampling hints for inline audio and video. A hint is sent only to routes
+   * that have a field for it; the rest are reported through
+   * `onMediaKnobDropped` rather than dropped silently.
+   */
+  media?: MediaKnobs
 }
 
 /** Validated profile with its route stamped and every adapter-owned default resolved. */
@@ -384,6 +391,11 @@ const profile = z.object({
   requestImagePixelBudget: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET),
   requestImageMaxDimension: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
   requestImageMaxBytes: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
+  media: z.object({
+    fps: z.number().min(0.1),
+    maxFrames: z.number().step(1).min(1),
+    mediaResolution: z.union(['default', 'max']),
+  }),
   retryPolicy: RetryPolicySchema,
 })
 
